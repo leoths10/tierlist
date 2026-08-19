@@ -1,0 +1,21 @@
+.env
+.npmhome/
+
+# Back
+back/vendor/
+back/node_modules/
+back/storage/*.key
+back/storage/app/public/*
+!back/storage/app/public/.gitignore
+back/storage/framework/cache/*
+back/storage/framework/sessions/*
+back/storage/framework/views/*
+back/storage/logs/*
+back/bootstrap/cache/*.php
+back/.env
+back/database/*.sqlite
+
+# Front
+front/node_modules/
+front/dist/
+front/.npmhome/

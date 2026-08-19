@@ -1,0 +1,14 @@
+.git
+.env
+.npmhome
+front/node_modules
+front/dist
+front/.npmhome
+back/vendor
+back/node_modules
+back/.env
+back/storage/logs/*
+back/storage/framework/cache/*
+back/storage/framework/sessions/*
+back/storage/framework/views/*
+back/database/*.sqlite
