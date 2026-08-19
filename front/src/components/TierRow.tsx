@@ -1,20 +1,30 @@
 import { useDroppable } from '@dnd-kit/core'
 import { SortableContext, rectSortingStrategy } from '@dnd-kit/sortable'
 import ItemCard from './ItemCard'
-import type { ContainerId, Item, Tier } from '../types'
+import { containerDroppableId } from '../types'
+import type { Item, Tier } from '../types'
 
 type Props = {
   tier: Tier
   items: Item[]
   editable: boolean
+  /** Zone actuellement visée par le drag (piloté par la page, pas par isOver). */
+  isTarget: boolean
   onDeleteItem: (item: Item) => void
   onEditTier: (tier: Tier) => void
   onDeleteTier: (tier: Tier) => void
 }
 
-export default function TierRow({ tier, items, editable, onDeleteItem, onEditTier, onDeleteTier }: Props) {
-  const containerId: ContainerId = tier.id
-  const { setNodeRef, isOver } = useDroppable({ id: containerId })
+export default function TierRow({
+  tier,
+  items,
+  editable,
+  isTarget,
+  onDeleteItem,
+  onEditTier,
+  onDeleteTier,
+}: Props) {
+  const { setNodeRef } = useDroppable({ id: containerDroppableId(tier.id) })
 
   // Texte foncé sur les fonds de rang clairs, qui sont la norme sur ce type de grille.
   const labelStyle = { backgroundColor: tier.color }
@@ -52,7 +62,7 @@ export default function TierRow({ tier, items, editable, onDeleteItem, onEditTie
         <div
           ref={setNodeRef}
           className={`flex min-h-[6rem] flex-1 flex-wrap content-start gap-2 p-2 transition-colors ${
-            isOver ? 'bg-indigo-500/10' : 'bg-slate-900/40'
+            isTarget ? 'bg-indigo-500/20 ring-2 ring-inset ring-indigo-400' : 'bg-slate-900/40'
           }`}
         >
           {items.map((item) => (

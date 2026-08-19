@@ -1,5 +1,4 @@
 import { useSortable } from '@dnd-kit/sortable'
-import { CSS } from '@dnd-kit/utilities'
 import type { Item } from '../types'
 
 type Props = {
@@ -41,7 +40,7 @@ export function ItemCardBody({ item, editable, onDelete }: Props) {
 }
 
 export default function ItemCard({ item, editable, onDelete }: Props) {
-  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+  const { attributes, listeners, setNodeRef, isDragging } = useSortable({
     id: item.id,
     disabled: !editable,
   })
@@ -49,7 +48,13 @@ export default function ItemCard({ item, editable, onDelete }: Props) {
   return (
     <div
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition, opacity: isDragging ? 0.4 : 1 }}
+      style={{
+        // Aucune translation : la carte reste à sa place en simple empreinte,
+        // c'est le DragOverlay qui suit le pointeur. La déplacer ferait bouger
+        // le layout et fausserait les mesures des zones de dépôt.
+        opacity: isDragging ? 0.35 : 1,
+        pointerEvents: isDragging ? 'none' : undefined,
+      }}
       {...attributes}
       {...listeners}
       className={editable ? 'cursor-grab active:cursor-grabbing' : undefined}

@@ -43,3 +43,20 @@ export type TierListDetail = TierListSummary & {
 /** Identifiant de zone de dépôt : un rang, ou le pool d'items non classés. */
 export const POOL_ID = 'pool'
 export type ContainerId = number | typeof POOL_ID
+
+/**
+ * Les zones de dépôt sont enregistrées auprès de dnd-kit sous un id préfixé,
+ * pour ne jamais les confondre avec les ids de cartes (de simples nombres).
+ */
+export const CONTAINER_PREFIX = 'container:'
+
+export function containerDroppableId(container: ContainerId): string {
+  return `${CONTAINER_PREFIX}${container}`
+}
+
+/** Inverse de containerDroppableId ; null si l'id n'est pas celui d'un conteneur. */
+export function parseContainerId(id: string): ContainerId | null {
+  if (!id.startsWith(CONTAINER_PREFIX)) return null
+  const raw = id.slice(CONTAINER_PREFIX.length)
+  return raw === POOL_ID ? POOL_ID : Number(raw)
+}

@@ -6,19 +6,21 @@ import {
   KeyboardSensor,
   MeasuringStrategy,
   PointerSensor,
+  closestCenter,
   pointerWithin,
   useSensor,
   useSensors,
 } from '@dnd-kit/core'
 import type {
+  CollisionDetection,
   DragEndEvent,
   DragOverEvent,
   DragStartEvent,
   UniqueIdentifier,
 } from '@dnd-kit/core'
-import { arrayMove, sortableKeyboardCoordinates } from '@dnd-kit/sortable'
+import { sortableKeyboardCoordinates } from '@dnd-kit/sortable'
 import { api, apiError } from '../api/client'
-import { POOL_ID } from '../types'
+import { POOL_ID, parseContainerId } from '../types'
 import type { ContainerId, Item, Tier, TierListDetail } from '../types'
 import TierRow from '../components/TierRow'
 import ItemPool from '../components/ItemPool'
@@ -31,6 +33,8 @@ export default function TierListPage() {
   const [items, setItems] = useState<Item[]>([])
   const [tiers, setTiers] = useState<Tier[]>([])
   const [activeItem, setActiveItem] = useState<Item | null>(null)
+  // Zone actuellement visée : sert uniquement au surlignage, pas au déplacement.
+  const [overContainer, setOverContainer] = useState<ContainerId | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -100,80 +104,60 @@ export default function TierListPage() {
     setActiveItem(items.find((candidate) => candidate.id === event.active.id) ?? null)
   }
 
-  /** Déplace l'item entre conteneurs pendant le survol (aperçu live). */
+  /**
+   * On ne déplace RIEN pendant le survol : on mémorise seulement la zone visée.
+   *
+   * Déplacer les items en direct redimensionnait les lignes, ce qui modifiait les
+   * mesures des zones de dépôt, ce qui changeait la zone détectée… une boucle de
+   * rétroaction qui rendait le drop aléatoire sur toute la grille.
+   */
   function handleDragOver(event: DragOverEvent) {
-    const { active, over } = event
-    if (!over) return
+    const { over } = event
+    const container = over ? resolveContainer(over.id, itemsRef.current, tiers) : null
+    setOverContainer(container)
+  }
 
-    setItems((current) => {
-      const activeContainer = resolveContainer(active.id, current, tiers)
-      const overContainer = resolveContainer(over.id, current, tiers)
-      if (activeContainer === null || overContainer === null) return current
-      if (activeContainer === overContainer) return current
-
-      const nextTierId = overContainer === POOL_ID ? null : overContainer
-
-      // On insère à la position de l'item survolé, ou en fin de rang si on
-      // survole la zone vide du conteneur.
-      const target = current
-        .filter((item) => (item.tier_id ?? POOL_ID) === overContainer && item.id !== active.id)
-        .sort((a, b) => a.position - b.position)
-
-      const overIndex = target.findIndex((item) => String(item.id) === String(over.id))
-      const insertAt = overIndex === -1 ? target.length : overIndex
-
-      const moved = current.find((item) => String(item.id) === String(active.id))
-      if (!moved) return current
-
-      const reordered = [
-        ...target.slice(0, insertAt),
-        { ...moved, tier_id: nextTierId },
-        ...target.slice(insertAt),
-      ]
-      const positions = new Map(reordered.map((item, index) => [item.id, index]))
-
-      const next = current.map((item) =>
-        item.id === moved.id
-          ? { ...item, tier_id: nextTierId, position: positions.get(item.id)! }
-          : positions.has(item.id)
-            ? { ...item, position: positions.get(item.id)! }
-            : item,
-      )
-
-      // handleDragEnd s'exécute avant le prochain rendu : il doit voir ce déplacement.
-      itemsRef.current = next
-      return next
-    })
+  function handleDragCancel() {
+    setActiveItem(null)
+    setOverContainer(null)
   }
 
   function handleDragEnd(event: DragEndEvent) {
     const { active, over } = event
     setActiveItem(null)
+    setOverContainer(null)
     if (!over) return
 
-    // itemsRef reflète l'état courant, y compris les déplacements appliqués par
-    // handleDragOver pendant ce drag (que la closure de rendu ne verrait pas).
     const current = itemsRef.current
     const container = resolveContainer(over.id, current, tiers)
     if (container === null) return
 
-    const inContainer = current
-      .filter((item) => (item.tier_id ?? POOL_ID) === container)
+    const moved = current.find((item) => String(item.id) === String(active.id))
+    if (!moved) return
+
+    const targetTierId = container === POOL_ID ? null : container
+
+    // Tout le déplacement se joue ici, en une seule passe : on retire l'item de
+    // sa liste d'origine et on le réinsère à l'endroit visé.
+    const others = current
+      .filter((item) => (item.tier_id ?? POOL_ID) === container && item.id !== moved.id)
       .sort((a, b) => a.position - b.position)
 
-    const oldIndex = inContainer.findIndex((item) => item.id === active.id)
-    if (oldIndex === -1) return
-
-    const overIndex = inContainer.findIndex((item) => item.id === over.id)
-    const newIndex = overIndex === -1 ? inContainer.length - 1 : overIndex
-    const ordered = arrayMove(inContainer, oldIndex, newIndex)
+    // Les zones de dépôt sont les lignes entières (pas les cartes) : l'item se
+    // pose donc en fin de ligne. Suffisant pour classer, et sans ambiguïté.
+    const ordered = [...others, moved]
     const positions = new Map(ordered.map((item, index) => [item.id, index]))
 
     const next = current.map((item) =>
-      positions.has(item.id) ? { ...item, position: positions.get(item.id)! } : item,
+      item.id === moved.id
+        ? { ...item, tier_id: targetTierId, position: positions.get(item.id)! }
+        : positions.has(item.id)
+          ? { ...item, position: positions.get(item.id)! }
+          : item,
     )
 
     setItems(next)
+    itemsRef.current = next
     void persist(next)
   }
 
@@ -282,14 +266,14 @@ export default function TierListPage() {
 
       <DndContext
         sensors={sensors}
-        collisionDetection={pointerWithin}
-        // Les rangs changent de hauteur pendant le drag (un rang qui se vide ou se
-        // remplit). Sans remesure permanente, dnd-kit garde les rectangles calculés
-        // au début du geste et les zones de dépôt se décalent d'une ligne.
-        measuring={{ droppable: { strategy: MeasuringStrategy.Always } }}
+        collisionDetection={collisionDetection}
+        // Le layout ne bouge plus pendant le geste (aucun déplacement en direct) :
+        // une mesure au démarrage du drag suffit et reste valable jusqu'au lâcher.
+        measuring={{ droppable: { strategy: MeasuringStrategy.WhileDragging } }}
         onDragStart={handleDragStart}
         onDragOver={handleDragOver}
         onDragEnd={handleDragEnd}
+        onDragCancel={handleDragCancel}
       >
         <div className="space-y-2">
           {tiers.map((tier) => (
@@ -298,6 +282,7 @@ export default function TierListPage() {
               tier={tier}
               items={itemsByContainer.get(tier.id) ?? []}
               editable={editable}
+              isTarget={overContainer === tier.id}
               onDeleteItem={handleDeleteItem}
               onEditTier={handleEditTier}
               onDeleteTier={handleDeleteTier}
@@ -308,6 +293,7 @@ export default function TierListPage() {
         <ItemPool
           items={itemsByContainer.get(POOL_ID) ?? []}
           editable={editable}
+          isTarget={overContainer === POOL_ID}
           onDeleteItem={handleDeleteItem}
         />
 
@@ -322,6 +308,45 @@ export default function TierListPage() {
 }
 
 /**
+ * Détection de collision, strictement guidée par le pointeur.
+ *
+ * On n'utilise PAS rectIntersection en repli : il compare les surfaces de
+ * recouvrement, or le rectangle de la carte déplacée déborde sur la ligne du
+ * dessus et la faisait gagner (on visait A, S était surligné). closestCenter,
+ * appliqué au seul pointeur, ne souffre pas de ce biais.
+ */
+const collisionDetection: CollisionDetection = (args) => {
+  // On ne teste que les conteneurs (rangs + pool), jamais les cartes : une carte
+  // survolée renverrait sa propre zone, mesurée à sa position d'origine, ce qui
+  // désignait la mauvaise ligne.
+  const containers = args.droppableContainers.filter((container) =>
+    isContainerId(container.id),
+  )
+  const scoped = { ...args, droppableContainers: containers }
+
+  const pointerCollisions = pointerWithin(scoped)
+  if (pointerCollisions.length > 0) return pointerCollisions
+
+  // Pointeur entre deux lignes (gap/bordure) : on prend la zone dont le centre
+  // est le plus proche, en raisonnant sur la position du pointeur uniquement.
+  const pointer = args.pointerCoordinates
+  if (!pointer) return []
+
+  return closestCenter({
+    ...args,
+    collisionRect: {
+      ...args.collisionRect,
+      top: pointer.y,
+      bottom: pointer.y,
+      left: pointer.x,
+      right: pointer.x,
+      width: 0,
+      height: 0,
+    },
+  })
+}
+
+/**
  * Résout l'ID dnd-kit survolé en conteneur : le pool, un rang, ou le conteneur
  * de l'item survolé. Renvoie null si l'ID n'appartient pas à cette tier list.
  *
@@ -333,13 +358,22 @@ function resolveContainer(
   items: Item[],
   tiers: Tier[],
 ): ContainerId | null {
-  if (String(id) === POOL_ID) return POOL_ID
+  // Zone de dépôt explicite (id préfixé) : c'est le cas normal.
+  const container = parseContainerId(String(id))
+  if (container !== null) {
+    return container === POOL_ID || tiers.some((tier) => tier.id === container)
+      ? container
+      : null
+  }
 
-  const tier = tiers.find((candidate) => String(candidate.id) === String(id))
-  if (tier) return tier.id
-
+  // Sinon l'id est celui d'une carte : on prend le conteneur qui l'héberge.
   const item = items.find((candidate) => String(candidate.id) === String(id))
   return item ? (item.tier_id ?? POOL_ID) : null
+}
+
+/** Vrai pour les ids de zones de dépôt, faux pour les ids de cartes. */
+function isContainerId(id: UniqueIdentifier): boolean {
+  return parseContainerId(String(id)) !== null
 }
 
 function idsIn(items: Item[], tierId: number | null): number[] {
